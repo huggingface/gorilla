@@ -1,4 +1,5 @@
 import argparse
+import inspect
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -59,14 +60,28 @@ def get_args():
         default=None,
         help="Specify the path to a local directory containing the model's config/tokenizer/weights for fully offline inference. Use this only if the model weights are stored in a location other than the default HF_HOME directory.",
     )
+    # Optional revision for Hugging Face Hub models
+    parser.add_argument(
+        "--revision",
+        type=str,
+        default=None,
+        help="The specific model revision to use when loading from Hugging Face Hub (e.g., commit hash, branch name, or tag name).",
+    )
     args = parser.parse_args()
 
     return args
 
 
-def build_handler(model_name, temperature):
+def build_handler(model_name, temperature, revision=None):
     config = MODEL_CONFIG_MAPPING[model_name]
-    handler = config.model_handler(model_name, temperature)
+    
+    # Check if handler accepts revision parameter
+    sig = inspect.signature(config.model_handler.__init__)
+    if 'revision' in sig.parameters:
+        handler = config.model_handler(model_name, temperature, revision)
+    else:
+        handler = config.model_handler(model_name, temperature)
+    
     # Propagate config flags to the handler instance
     handler.is_fc_model = config.is_fc_model
     return handler
@@ -226,7 +241,7 @@ def multi_threaded_inference(handler, test_case, include_input_log, exclude_stat
 
 def generate_results(args, model_name, test_cases_total):
     update_mode = args.allow_overwrite
-    handler = build_handler(model_name, args.temperature)
+    handler = build_handler(model_name, args.temperature, args.revision)
 
     if handler.model_style == ModelStyle.OSSMODEL:
         # batch_inference will handle the writing of results
@@ -237,6 +252,7 @@ def generate_results(args, model_name, test_cases_total):
             backend=args.backend,
             skip_server_setup=args.skip_server_setup,
             local_model_path=args.local_model_path,
+            revision=args.revision,
             include_input_log=args.include_input_log,
             exclude_state_log=args.exclude_state_log,
             result_dir=args.result_dir,
